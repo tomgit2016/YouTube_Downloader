@@ -37,16 +37,6 @@ A standalone macOS desktop application for downloading YouTube videos with authe
    brew install ffmpeg
    ```
 
-5. **YouTube Cookies** (for authentication)
-   
-   YouTube requires authentication to avoid bot detection. Export your cookies once:
-   ```bash
-   mkdir -p ~/.youtube-downloader
-   yt-dlp --cookies-from-browser chrome --cookies ~/.youtube-downloader/cookies.txt --skip-download "https://www.youtube.com/watch?v=dQw4w9WgXcQ"
-   ```
-   
-   This creates a cookies file that the app will use for all downloads.
-
 ## Installation
 
 1. Clone the repository:
@@ -64,7 +54,7 @@ A standalone macOS desktop application for downloading YouTube videos with authe
 
    The following binaries are excluded from the repository due to GitHub's file size limits. You need to copy them into `src-tauri/binaries/` before building:
 
-   - **yt-dlp**: `cp $(which yt-dlp) src-tauri/binaries/yt-dlp`
+   - Download the standalone `yt-dlp_macos` executable from the [official yt-dlp releases](https://github.com/yt-dlp/yt-dlp/releases) and save it as `src-tauri/binaries/yt-dlp`.
    - **bun**: `cp $(which bun) src-tauri/binaries/bun`
 
    Then make them executable:
@@ -77,7 +67,7 @@ A standalone macOS desktop application for downloading YouTube videos with authe
 ### Start Development Server (with hot reload)
 
 ```bash
-cargo tauri dev
+bun run tauri:dev
 ```
 
 This will start:
@@ -100,33 +90,19 @@ bun run lint
 
 ## Building for Production
 
-### Build Release DMG
+### Build and install on macOS
 
-```bash
-cargo tauri build
-```
+Run `bun run tauri:build --bundles app` to build the app, or `bun run tauri:build` to also create a DMG. The project uses ad hoc signing for local macOS builds.
 
-Build outputs:
-- **macOS App**: `target/release/bundle/macos/YouTube Downloader.app`
-- **DMG Installer**: `target/release/bundle/dmg/YouTube Downloader_0.1.0_aarch64.dmg`
+1. Quit any installed copy with **⌘Q**.
+2. In Finder, drag `target/release/bundle/macos/YouTube Downloader.app` into **Applications**. Choose **Replace** when updating.
+3. Open **YouTube Downloader** from **Applications**.
 
-### Build Debug Version (faster, for testing)
-
-```bash
-cargo tauri build --debug
-```
-
-Build outputs:
-- **macOS App**: `target/debug/bundle/macos/YouTube Downloader.app`
-- **DMG Installer**: `target/debug/bundle/dmg/YouTube Downloader_0.1.0_aarch64.dmg`
-
-### Installing the App
-
-1. Open the DMG file
-2. Drag "YouTube Downloader" to the Applications folder
-3. First launch: Right-click the app → Open (to bypass Gatekeeper since it's unsigned)
+To update the bundled yt-dlp, replace its executable in `src-tauri/binaries/` before building, then rebuild and reinstall. Updating a resource inside an installed app invalidates its signature. Development runs use yt-dlp from your PATH, which you can update with its original package manager.
 
 ## Usage
+
+Select the browser where you are signed in to YouTube and click **Refresh Cookies**. Allow browser-data access if macOS prompts. A successful refresh replaces the saved cookie file in `~/.youtube-downloader/`. Keep this file private.
 
 1. **Paste YouTube URL**: Enter a valid YouTube URL in the input field
 2. **Select Quality**: Choose your preferred video quality (defaults to best available)
@@ -237,11 +213,21 @@ The app follows Tauri's recommended architecture:
 
 ## Troubleshooting
 
-### "Sign in to confirm you're not a bot" error
-Re-export your YouTube cookies:
+### Browser cookie database unavailable
+
+Check that the selected browser has a regular profile where you use YouTube. For an installed build, launch the app from **Applications**, click **Refresh Cookies**, and check **System Settings → Privacy & Security → Files & Folders** for the downloader’s browser-data permission. A development run launched from Terminal can have a separate permission entry.
+
+If the installed app fails after an update, check its signature:
+
 ```bash
-yt-dlp --cookies-from-browser chrome --cookies ~/.youtube-downloader/cookies.txt --skip-download "https://www.youtube.com/watch?v=dQw4w9WgXcQ"
+codesign --verify --strict --verbose=2 "/Applications/YouTube Downloader.app"
 ```
+
+If verification reports a modified resource, rebuild and replace the entire app using the installation steps above.
+
+### YouTube requests sign-in after a refresh
+
+Open the video in the selected browser and complete any verification YouTube requests. The app retries the video lookup once after an automatic cookie refresh. YouTube can still request verification after a successful export.
 
 ### yt-dlp not found
 Install via Homebrew:

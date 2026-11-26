@@ -24,8 +24,8 @@ export class YtDlpService {
   /**
    * Get video info with automatic cookie refresh on auth errors
    */
-  static async getVideoInfoWithRefresh(url: string): Promise<CombinedVideoInfo> {
-    return await invoke<CombinedVideoInfo>('get_video_info_with_refresh', { url });
+  static async getVideoInfoWithRefresh(url: string, browser?: string): Promise<CombinedVideoInfo> {
+    return await invoke<CombinedVideoInfo>('get_video_info_with_refresh', { url, browser });
   }
 
   /**

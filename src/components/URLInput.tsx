@@ -3,10 +3,15 @@ import { useAppStore } from '../stores/app-store';
 import { YtDlpService } from '../services/ytdlp';
 import { isValidYouTubeUrl } from '../utils/validation';
 
+const cookieBrowsers = [
+  'Chrome', 'Safari', 'Firefox', 'Edge', 'Brave', 'Chromium', 'Opera', 'Vivaldi', 'Whale',
+];
+
 export const URLInput: React.FC = () => {
   const { currentUrl, setUrl, setVideoInfo, setAvailableFormats, setAvailableSubtitles, setIsLoading, isLoading, setError, setQuality } = useAppStore();
   const [isValid, setIsValid] = useState(false);
   const [isRefreshing, setIsRefreshing] = useState(false);
+  const [cookieBrowser, setCookieBrowser] = useState('Chrome');
 
   const handleUrlChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const url = e.target.value;
@@ -34,13 +39,14 @@ export const URLInput: React.FC = () => {
     setError(null);
   };
 
-  const fetchVideoInfo = async (url: string) => {
+  const fetchVideoInfo = async (url: string, autoRefresh = true) => {
     setIsLoading(true);
     setError(null);
 
     try {
-      // Use auto-refresh endpoint that will refresh cookies on auth errors
-      const result = await YtDlpService.getVideoInfoWithRefresh(url);
+      const result = autoRefresh
+        ? await YtDlpService.getVideoInfoWithRefresh(url, cookieBrowser.toLowerCase())
+        : await YtDlpService.getVideoInfoCombined(url);
       setVideoInfo(result.info);
       setAvailableFormats(result.formats);
       setAvailableSubtitles(result.subtitles);
@@ -57,13 +63,13 @@ export const URLInput: React.FC = () => {
     setError(null);
     
     try {
-      await YtDlpService.refreshCookies('chrome');
+      await YtDlpService.refreshCookies(cookieBrowser.toLowerCase());
       // If there's a valid URL, retry fetching
       if (isValid && currentUrl) {
-        await fetchVideoInfo(currentUrl);
+        await fetchVideoInfo(currentUrl, false);
       }
     } catch (error) {
-      setError(`Failed to refresh cookies: ${error}`);
+      setError(String(error));
     } finally {
       setIsRefreshing(false);
     }
@@ -113,14 +119,23 @@ export const URLInput: React.FC = () => {
           <div className="loading-text">Fetching video info...</div>
         )}
         {isRefreshing && (
-          <div className="loading-text">Refreshing cookies from Chrome...</div>
+          <div className="loading-text">Refreshing cookies from {cookieBrowser}...</div>
         )}
+        <select
+          aria-label="Browser for cookie refresh"
+          className="cookie-browser-select"
+          value={cookieBrowser}
+          onChange={(event) => setCookieBrowser(event.target.value)}
+          disabled={isLoading || isRefreshing}
+        >
+          {cookieBrowsers.map((browser) => <option key={browser}>{browser}</option>)}
+        </select>
         <button
           type="button"
           className="refresh-cookies-button"
           onClick={handleRefreshCookies}
           disabled={isLoading || isRefreshing}
-          title="Refresh cookies from Chrome browser"
+          title={`Refresh cookies from ${cookieBrowser}`}
         >
           <svg width="16" height="16" viewBox="0 0 16 16" fill="none">
             <path d="M14 8A6 6 0 1 1 8 2" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round"/>

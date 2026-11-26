@@ -254,37 +254,6 @@ fn configure_command_env(cmd: &mut Command, yt_dlp_info: &YtDlpInfo) {
     }
 }
 
-// Run yt-dlp self-update in the background at app startup.
-// YouTube regularly breaks older yt-dlp versions (e.g. SABR-only streaming
-// hides all high-quality formats), so keeping it current is required for
-// full quality options. The standalone binary replaces itself in place;
-// pip/brew-managed installs refuse with a notice, which we just log.
-pub fn update_yt_dlp_in_background() {
-    std::thread::spawn(|| {
-        let yt_dlp_info = match find_yt_dlp_with_resources() {
-            Ok(info) => info,
-            Err(e) => {
-                eprintln!("yt-dlp update skipped: {}", e);
-                return;
-            }
-        };
-
-        eprintln!("Checking for yt-dlp updates...");
-        match Command::new(&yt_dlp_info.path).arg("-U").output() {
-            Ok(output) => {
-                let stdout = String::from_utf8_lossy(&output.stdout);
-                let stderr = String::from_utf8_lossy(&output.stderr);
-                if output.status.success() {
-                    eprintln!("yt-dlp update check: {}", stdout.trim());
-                } else {
-                    eprintln!("yt-dlp update failed: {} {}", stdout.trim(), stderr.trim());
-                }
-            }
-            Err(e) => eprintln!("Failed to run yt-dlp -U: {}", e),
-        }
-    });
-}
-
 // Helper function to get cookies file path
 fn get_cookies_path() -> Result<String, String> {
     let mut path = dirs::home_dir()
@@ -1232,7 +1201,25 @@ pub async fn refresh_cookies(browser: Option<String>) -> Result<(), String> {
     fs::create_dir_all(&cookies_path).map_err(|e| format!("Failed to create directory: {}", e))?;
     
     cookies_path.push("cookies.txt");
-    let cookies_path_str = cookies_path.to_string_lossy().to_string();
+    // yt-dlp merges an existing output jar after the browser jar, so stale
+    // values can overwrite the cookies we just imported.
+    let export_path = cookies_path.with_extension(format!("{}.tmp", uuid::Uuid::new_v4()));
+    let mut options = fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    let mut file = options.open(&export_path).map_err(|e| e.to_string())?;
+    use std::io::Write;
+    let initialized = file.write_all(b"# Netscape HTTP Cookie File\n");
+    drop(file);
+    if let Err(e) = initialized {
+        let _ = fs::remove_file(&export_path);
+        return Err(format!("Failed to prepare cookie export: {}", e));
+    }
+    let cookies_path_str = export_path.to_string_lossy();
     
     // Default to Chrome if no browser specified
     let browser_name = browser.unwrap_or_else(|| "chrome".to_string());
@@ -1248,14 +1235,38 @@ pub async fn refresh_cookies(browser: Option<String>) -> Result<(), String> {
             "https://www.youtube.com/watch?v=dQw4w9WgXcQ"
         ])
         .output()
-        .map_err(|e| format!("Failed to execute yt-dlp: {}", e))?;
+        .map_err(|e| {
+            let _ = fs::remove_file(&export_path);
+            format!("Failed to execute yt-dlp: {}", e)
+        })?;
     
     if !output.status.success() {
+        let _ = fs::remove_file(&export_path);
         let stderr = String::from_utf8_lossy(&output.stderr);
-        return Err(format!("Failed to refresh cookies: {}", stderr));
+        let mut lines = Vec::new();
+        for line in stderr.lines().map(str::trim).filter(|line| !line.is_empty()) {
+            if !lines.contains(&line) {
+                lines.push(line);
+            }
+        }
+
+        let details = lines.join("\n");
+        if details.contains("could not find") && details.contains("cookies database") {
+            return Err(format!(
+                "Could not find a readable cookie database for {}. Open YouTube in that browser's regular profile and try again, or select the browser you use for YouTube.",
+                browser_name
+            ));
+        }
+        if details.is_empty() {
+            return Err(format!("Failed to refresh cookies from {} ({}).", browser_name, output.status));
+        }
+        return Err(format!("Failed to refresh cookies from {}: {}", browser_name, details));
     }
     
-    Ok(())
+    fs::rename(&export_path, &cookies_path).map_err(|e| {
+        let _ = fs::remove_file(&export_path);
+        format!("Failed to save refreshed cookies: {}", e)
+    })
 }
 
 // Check if error indicates expired/invalid cookies
@@ -1279,7 +1290,10 @@ fn is_cookie_error(error: &str) -> bool {
 
 // Get video info with auto cookie refresh on auth errors
 #[tauri::command]
-pub async fn get_video_info_with_refresh(url: String) -> Result<CombinedVideoInfo, String> {
+pub async fn get_video_info_with_refresh(
+    url: String,
+    browser: Option<String>,
+) -> Result<CombinedVideoInfo, String> {
     // First attempt
     match get_video_info_combined(url.clone()).await {
         Ok(info) => Ok(info),
@@ -1287,7 +1301,7 @@ pub async fn get_video_info_with_refresh(url: String) -> Result<CombinedVideoInf
             eprintln!("Cookie error detected, attempting to refresh cookies...");
             
             // Try to refresh cookies
-            if let Err(refresh_err) = refresh_cookies(None).await {
+            if let Err(refresh_err) = refresh_cookies(browser).await {
                 return Err(format!("Original error: {}. Cookie refresh also failed: {}", e, refresh_err));
             }
             
