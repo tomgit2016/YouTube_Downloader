@@ -51,6 +51,9 @@ pub struct DownloadOptions {
     pub subtitles: bool,
     pub subtitle_langs: Option<Vec<String>>,
     pub cookies: Option<String>,
+    /// Maximum video height (e.g. 720) chosen by the user; None means best available.
+    #[serde(default)]
+    pub max_height: Option<u32>,
 }
 
 #[derive(Debug, Serialize, Deserialize, Clone)]
@@ -517,6 +520,19 @@ pub async fn get_available_subtitles(url: String) -> Result<Vec<Subtitle>, Strin
 }
 
 // Start download
+fn build_format_selector(max_height: Option<u32>) -> String {
+    match max_height {
+        Some(h) if h > 0 => format!(
+            "bestvideo[height<={h}][ext=mp4]+bestaudio[ext=m4a]/\
+             bestvideo[height<={h}]+bestaudio/\
+             best[height<={h}][ext=mp4]/\
+             best[height<={h}]/\
+             best"
+        ),
+        _ => "bestvideo[ext=mp4]+bestaudio[ext=m4a]/best[ext=mp4]/best".to_string(),
+    }
+}
+
 #[tauri::command]
 pub async fn start_download(
     options: DownloadOptions,
@@ -545,9 +561,10 @@ pub async fn start_download(
         }
     }
     
-    // Use best video+audio format and let yt-dlp merge them properly
-    // This avoids the MPEG-TS container issues and ensures seekable video
-    cmd.arg("-f").arg("bestvideo[ext=mp4]+bestaudio[ext=m4a]/best[ext=mp4]/best");
+    // Use best video+audio format (capped at the user's chosen height) and let
+    // yt-dlp merge them properly. This avoids the MPEG-TS container issues and
+    // ensures seekable video.
+    cmd.arg("-f").arg(build_format_selector(options.max_height));
     cmd.arg("--merge-output-format").arg("mp4");
     
     cmd.arg("-o").arg(&options.output);

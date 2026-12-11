@@ -1,6 +1,7 @@
 import { create } from 'zustand';
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
+import { getResolutionHeight } from '../utils/formatting';
 import type {
   VideoMetadata,
   VideoInfo,
@@ -156,6 +157,7 @@ export const useAppStore = create<AppStore>((set, get) => ({
           format: item.format,
           output: item.outputPath,
           subtitles: false,
+          max_height: getResolutionHeight(item.quality) || null,
         },
       });
       console.log('Got downloadId from backend:', downloadId);

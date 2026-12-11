@@ -35,7 +35,7 @@ export const getQualityLabel = (format: any): string => {
 };
 
 // Helper to extract vertical resolution (height) from resolution string like "1920x1080" or "1080p"
-const getResolutionHeight = (resolution: string): number => {
+export const getResolutionHeight = (resolution: string): number => {
   if (!resolution) return 0;
   // Handle "1920x1080" format - extract height (second number)
   const match = resolution.match(/(\d+)x(\d+)/);
